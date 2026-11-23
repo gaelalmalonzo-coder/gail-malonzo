@@ -1,0 +1,8 @@
+{
+  "name": "Pepper Spot POS",
+  "description": "Online team point-of-sale for Pepper Spot Bagong Silangan with full menu, manual delivery fees, and picture receipt generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

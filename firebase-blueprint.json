@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "Store": {
+      "title": "Store",
+      "description": "Store profile and ownership metadata for a Pepper Spot branch.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "branch": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "branch", "ownerId", "createdAt", "updatedAt"]
+    },
+    "StoreMember": {
+      "title": "StoreMember",
+      "description": "Public team member profile within a store (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "cashier"] },
+        "active": { "type": "boolean" },
+        "inviteId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "storeId", "storeOwnerId", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "MemberPrivateContact": {
+      "title": "MemberPrivateContact",
+      "description": "Isolated PII contact record for a store team member.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "StoreInvite": {
+      "title": "StoreInvite",
+      "description": "Team invitation record allowing a verified email to join as cashier.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["cashier"] },
+        "active": { "type": "boolean" },
+        "invitedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "storeOwnerId", "email", "role", "active", "invitedBy", "createdAt", "updatedAt"]
+    },
+    "StoreCatalog": {
+      "title": "StoreCatalog",
+      "description": "Synced menu catalog document for all active team members.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "items": { "type": "array", "description": "Menu items array (max 100)" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "items", "updatedBy", "updatedAt"]
+    },
+    "OrderFeed": {
+      "title": "OrderFeed",
+      "description": "Live recent order feed shared across active team members.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recentOrders": { "type": "array", "description": "Latest 30 order summaries" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "recentOrders", "updatedBy", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Completed or active POS order with itemized food, manual delivery fee, and receipt metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "orderType": { "type": "string", "enum": ["dine-in", "takeout", "delivery"] },
+        "customerName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "deliveryNote": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "items": { "type": "array", "description": "Ordered items (1..50)" },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "discount": { "type": "number" },
+        "total": { "type": "number" },
+        "cashReceived": { "type": "number" },
+        "changeDue": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "gcash", "maya", "bank", "cod"] },
+        "status": { "type": "string", "enum": ["preparing", "completed", "cancelled"] },
+        "cashierUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cashierName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "storeId",
+        "storeOwnerId",
+        "receiptNumber",
+        "orderType",
+        "customerName",
+        "deliveryNote",
+        "items",
+        "subtotal",
+        "deliveryFee",
+        "discount",
+        "total",
+        "cashReceived",
+        "changeDue",
+        "paymentMethod",
+        "status",
+        "cashierUid",
+        "cashierName",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Store metadata and owner identity."
+    },
+    "/stores/{storeId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/StoreMember" },
+      "description": "Active team members (admin and cashiers) with PII excluded."
+    },
+    "/stores/{storeId}/members/{memberUid}/private/contact": {
+      "schema": { "$ref": "#/entities/MemberPrivateContact" },
+      "description": "Isolated PII contact info for a store member."
+    },
+    "/stores/{storeId}/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StoreInvite" },
+      "description": "Email-based invitations for store cashiers."
+    },
+    "/stores/{storeId}/catalog/active": {
+      "schema": { "$ref": "#/entities/StoreCatalog" },
+      "description": "Shared menu catalog synced across the store team."
+    },
+    "/stores/{storeId}/feeds/recent": {
+      "schema": { "$ref": "#/entities/OrderFeed" },
+      "description": "Shared recent order feed synced across the store team."
+    },
+    "/stores/{storeId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Individual persisted POS orders and receipt records."
+    }
+  }
+}
