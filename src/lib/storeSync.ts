@@ -263,7 +263,7 @@ export function subscribeStoreCatalog(
     (snap) => {
       if (snap.exists()) {
         const raw = snap.data().items;
-        if (Array.isArray(raw) && raw.length > 0) {
+        if (Array.isArray(raw)) {
           onData(raw as MenuItem[]);
           return;
         }
@@ -280,10 +280,23 @@ export async function saveStoreCatalog(
   uid: string
 ): Promise<void> {
   const path = `stores/${storeId}/catalog/active`;
+  const cleanItems = items.slice(0, 100).map((item, idx) => ({
+    id: String(item.id).slice(0, 80),
+    name: String(item.name).trim().slice(0, 100),
+    category: item.category,
+    price: Math.max(0, Number(item.price) || 0),
+    description: String(item.description || '').trim().slice(0, 240),
+    image: String(item.image || '/assets/menu/spaghetti.jpg'),
+    available: Boolean(item.available),
+    sortOrder: Number.isFinite(item.sortOrder) ? item.sortOrder : (idx + 1) * 10,
+    ...(item.badge && item.badge.trim() ? { badge: item.badge.trim().slice(0, 40) } : {}),
+    ...(item.hasDrinkChoice ? { hasDrinkChoice: true } : {}),
+  }));
+
   try {
     await setDoc(doc(db, 'stores', storeId, 'catalog', 'active'), {
       storeId,
-      items: items.slice(0, 100),
+      items: cleanItems,
       updatedBy: uid,
       updatedAt: serverTimestamp(),
     });

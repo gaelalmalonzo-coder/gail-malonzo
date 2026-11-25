@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Trash2, UserPlus, Users } from 'lucide-react';
 import type { StoreInvite, StoreMember, StoreProfile } from '../types/pos';
 
@@ -36,6 +36,13 @@ export function TeamView({
   const [storeBranch, setStoreBranch] = useState(store?.branch || 'Bagong Silangan');
   const [savingStore, setSavingStore] = useState(false);
   const [confirmRemoveMemberUid, setConfirmRemoveMemberUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (store) {
+      setStoreName(store.name);
+      setStoreBranch(store.branch);
+    }
+  }, [store]);
 
   if (!isSignedIn || !store) {
     return (
