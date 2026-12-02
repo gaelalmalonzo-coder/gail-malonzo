@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Image as ImageIcon, Plus, Search, Utensils, X } from 'lucide-react';
 import { DRINK_CHOICES } from '../data/defaultMenu';
-import type { MenuCategory, MenuItem } from '../types/pos';
+import type { MenuCategory, MenuItem, PresetMenuCategory } from '../types/pos';
 
 interface MenuGridProps {
   items: MenuItem[];
   onAddItem: (item: MenuItem, variant?: string) => void;
   storeBranch: string;
+  sellablePortionsByItem?: Record<string, number | null>;
+  isAdmin?: boolean;
+  onQuickAddProduct?: () => void;
 }
 
-const CATEGORIES: ('All' | MenuCategory)[] = [
-  'All',
+const PRESET_CATEGORIES: PresetMenuCategory[] = [
   'Combos & Meals',
   'Spag & Burgers',
   'Rice & Turk Rice',
@@ -25,13 +27,31 @@ const ORIGINAL_POSTERS = [
   { label: 'Toast & Korean Milky', src: '/assets/aistudio/ChatGPT_Image_Aug_8__2026__01_55_53_PM_2d3ff72e.png' },
 ];
 
-export function MenuGrid({ items, onAddItem, storeBranch }: MenuGridProps) {
+export function MenuGrid({
+  items,
+  onAddItem,
+  storeBranch,
+  sellablePortionsByItem,
+  isAdmin,
+  onQuickAddProduct,
+}: MenuGridProps) {
   const [selectedCategory, setSelectedCategory] = useState<'All' | MenuCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [drinkPickerItem, setDrinkPickerItem] = useState<MenuItem | null>(null);
   const [showPostersModal, setShowPostersModal] = useState(false);
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+
+  const categories = useMemo<('All' | MenuCategory)[]>(() => {
+    const merged: ('All' | MenuCategory)[] = ['All', ...PRESET_CATEGORIES];
+    for (const item of items) {
+      const cat = String(item.category || '').trim();
+      if (cat && !merged.includes(cat)) {
+        merged.push(cat);
+      }
+    }
+    return merged;
+  }, [items]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -115,12 +135,23 @@ export function MenuGrid({ items, onAddItem, storeBranch }: MenuGridProps) {
             <ImageIcon className="w-3.5 h-3.5 text-[#C81E1E]" />
             <span>Menu Posters</span>
           </button>
+
+          {isAdmin && onQuickAddProduct && (
+            <button
+              type="button"
+              onClick={onQuickAddProduct}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#C81E1E] hover:bg-[#B91C1C] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Product</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Interactive Category Segmented Bar */}
       <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl overflow-x-auto">
-        {CATEGORIES.map((category) => {
+        {categories.map((category) => {
           const active = selectedCategory === category;
           return (
             <button
@@ -192,6 +223,21 @@ export function MenuGrid({ items, onAddItem, storeBranch }: MenuGridProps) {
                     <p className="text-[11px] text-slate-500 truncate">
                       {item.category}
                       {item.badge ? ` · ${item.badge}` : ''}
+                      {sellablePortionsByItem &&
+                      typeof sellablePortionsByItem[item.id] === 'number' &&
+                      (sellablePortionsByItem[item.id] as number) <= 5 ? (
+                        <span
+                          className={
+                            (sellablePortionsByItem[item.id] as number) <= 0
+                              ? ' text-[#DC2626] font-semibold'
+                              : ' text-[#D97706] font-semibold'
+                          }
+                        >
+                          {(sellablePortionsByItem[item.id] as number) <= 0
+                            ? ' · 0 ing. left'
+                            : ` · ${sellablePortionsByItem[item.id]} left`}
+                        </span>
+                      ) : null}
                     </p>
                     <h3 className="text-sm font-bold text-slate-900 leading-snug mt-0.5 line-clamp-2">
                       {item.name}

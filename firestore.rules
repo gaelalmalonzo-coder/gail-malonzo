@@ -175,6 +175,71 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStoreStock(data, storeId) {
+      return data.keys().hasAll(['storeId', 'ingredients', 'recentMovements', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'ingredients', 'recentMovements', 'updatedBy', 'updatedAt'])
+        && data.storeId == storeId
+        && data.ingredients is list
+        && data.ingredients.size() >= 0 && data.ingredients.size() <= 150
+        && (data.ingredients.size() == 0 || (
+          data.ingredients[0] is map &&
+          data.ingredients[0].id is string &&
+          data.ingredients[0].name is string &&
+          data.ingredients[0].currentStock is number &&
+          data.ingredients[0].currentStock >= 0
+        ))
+        && data.recentMovements is list
+        && data.recentMovements.size() >= 0 && data.recentMovements.size() <= 40
+        && (data.recentMovements.size() == 0 || (
+          data.recentMovements[0] is map &&
+          data.recentMovements[0].id is string &&
+          data.recentMovements[0].type in ['sale', 'restock', 'cancel_restore', 'adjustment']
+        ))
+        && data.updatedBy is string && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreRecipes(data, storeId) {
+      return data.keys().hasAll(['storeId', 'recipes', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'recipes', 'updatedBy', 'updatedAt'])
+        && data.storeId == storeId
+        && data.recipes is list
+        && data.recipes.size() >= 0 && data.recipes.size() <= 150
+        && (data.recipes.size() == 0 || (
+          data.recipes[0] is map &&
+          data.recipes[0].itemId is string &&
+          data.recipes[0].ingredients is list
+        ))
+        && data.updatedBy is string && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreBackup(data, storeId, backupId) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'storeOwnerId', 'label', 'createdBy', 'createdByName',
+          'createdAtMs', 'menuCount', 'ingredientCount', 'recipeCount', 'payload', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'storeId', 'storeOwnerId', 'label', 'createdBy', 'createdByName',
+          'createdAtMs', 'menuCount', 'ingredientCount', 'recipeCount', 'payload', 'createdAt'
+        ])
+        && data.id == backupId
+        && data.storeId == storeId
+        && data.storeOwnerId is string && isValidId(data.storeOwnerId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 100
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.createdAtMs is number && data.createdAtMs >= 0
+        && data.menuCount is int && data.menuCount >= 0 && data.menuCount <= 150
+        && data.ingredientCount is int && data.ingredientCount >= 0 && data.ingredientCount <= 150
+        && data.recipeCount is int && data.recipeCount >= 0 && data.recipeCount <= 150
+        && data.payload is map
+        && data.payload.menuItems is list && data.payload.menuItems.size() <= 100
+        && data.payload.ingredients is list && data.payload.ingredients.size() <= 150
+        && data.payload.recipes is list && data.payload.recipes.size() <= 150
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /stores/{storeId} {
       allow get: if isVerifiedEmail() && isValidId(storeId) && isStoreMember(storeId);
@@ -354,6 +419,56 @@ service cloud.firestore {
           );
 
         allow delete: if isVerifiedEmail() && isValidId(storeId) && isValidId(orderId) && isStoreAdmin(storeId);
+      }
+
+      // Shared Ingredient Stock & Sales Deduction Log
+      match /inventory/stock {
+        allow get: if isVerifiedEmail() && isValidId(storeId) && isStoreMember(storeId);
+        allow list: if false;
+
+        allow create, update: if isVerifiedEmail()
+          && isValidId(storeId)
+          && isValidStoreStock(incoming(), storeId)
+          && isStoreMember(storeId)
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time;
+
+        allow delete: if false;
+      }
+
+      // Admin-Managed Product Recipes (Sales Product -> Ingredient Qty)
+      match /inventory/recipes {
+        allow get: if isVerifiedEmail() && isValidId(storeId) && isStoreMember(storeId);
+        allow list: if false;
+
+        allow create, update: if isVerifiedEmail()
+          && isValidId(storeId)
+          && isValidStoreRecipes(incoming(), storeId)
+          && isStoreAdmin(storeId)
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time;
+
+        allow delete: if false;
+      }
+
+      // Admin-Only Cloud Setup Backups
+      match /backups/{backupId} {
+        allow get: if isVerifiedEmail() && isValidId(storeId) && isValidId(backupId) && isStoreAdmin(storeId);
+        allow list: if isVerifiedEmail() && (isBootstrappedAdmin() || existing().storeOwnerId == request.auth.uid);
+
+        allow create: if isVerifiedEmail()
+          && isValidId(storeId)
+          && isValidId(backupId)
+          && isValidStoreBackup(incoming(), storeId, backupId)
+          && exists(storePath(storeId))
+          && incoming().storeOwnerId == get(storePath(storeId)).data.ownerId
+          && isStoreAdmin(storeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedEmail() && isValidId(storeId) && isValidId(backupId) && isStoreAdmin(storeId);
       }
     }
   }

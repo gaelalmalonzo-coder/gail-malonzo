@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { ShoppingBag, X } from 'lucide-react';
 import { MenuGrid } from './components/MenuGrid';
@@ -6,31 +6,55 @@ import { MenuManagerView } from './components/MenuManagerView';
 import { OrderPanel } from './components/OrderPanel';
 import { OrdersView } from './components/OrdersView';
 import { ReceiptModal } from './components/ReceiptModal';
+import { StockView } from './components/StockView';
 import { TeamView } from './components/TeamView';
 import { TopBar, type NavTab } from './components/TopBar';
 import { DEFAULT_MENU_ITEMS } from './data/defaultMenu';
+import {
+  applyIngredientDeltas,
+  computeOrderIngredientDeltas,
+  computeSellablePortions,
+  DEFAULT_INGREDIENTS,
+  DEFAULT_RECIPES,
+} from './data/defaultInventory';
 import { auth, googleProvider, testConnection } from './lib/firebase';
 import {
   createPersistedOrder,
+  createStoreBackup,
   deletePersistedOrder,
+  deleteStoreBackup,
   ensureUserStoreSession,
+  fetchStoreBackups,
   fetchStoreTeam,
   inviteCashierByEmail,
   removeStoreInvite,
   removeStoreMember,
+  sanitizeIngredients,
+  sanitizeMenuItems,
+  sanitizeRecipes,
+  sanitizeStockMovements,
   saveStoreCatalog,
+  saveStoreRecipes,
+  saveStoreStock,
   subscribeOrderFeed,
   subscribeStoreCatalog,
+  subscribeStoreRecipes,
+  subscribeStoreStock,
   updatePersistedOrderStatus,
   updateStoreDetails,
 } from './lib/storeSync';
 import type {
   CartItem,
+  Ingredient,
   MenuItem,
   OrderStatus,
   OrderType,
   PaymentMethod,
   PosOrder,
+  ProductRecipe,
+  StockMovement,
+  StoreBackupPayload,
+  StoreBackupRecord,
   StoreInvite,
   StoreMember,
   StoreProfile,
@@ -59,6 +83,12 @@ export default function App() {
 
   const [menuItems, setMenuItems] = useState<MenuItem[]>(DEFAULT_MENU_ITEMS);
   const [orders, setOrders] = useState<PosOrder[]>([]);
+  const [ingredients, setIngredients] = useState<Ingredient[]>(DEFAULT_INGREDIENTS);
+  const [recipes, setRecipes] = useState<ProductRecipe[]>(DEFAULT_RECIPES);
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
+  const [backups, setBackups] = useState<StoreBackupRecord[]>([]);
+  const [backupsLoading, setBackupsLoading] = useState(false);
+  const [addProductSignal, setAddProductSignal] = useState(0);
 
   // Active Order Register State
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -87,6 +117,10 @@ export default function App() {
         setMembers([]);
         setInvites([]);
         setMenuItems(DEFAULT_MENU_ITEMS);
+        setIngredients(DEFAULT_INGREDIENTS);
+        setRecipes(DEFAULT_RECIPES);
+        setStockMovements([]);
+        setBackups([]);
         return;
       }
 
@@ -116,6 +150,13 @@ export default function App() {
     const unsubOrders = subscribeOrderFeed(store.id, (recent) => {
       setOrders(recent);
     });
+    const unsubStock = subscribeStoreStock(store.id, (nextIngs, nextMovs) => {
+      setIngredients(nextIngs);
+      setStockMovements(nextMovs);
+    });
+    const unsubRecipes = subscribeStoreRecipes(store.id, (nextRecipes) => {
+      setRecipes(nextRecipes);
+    });
 
     fetchStoreTeam(store.id, store.ownerId)
       .then((team) => {
@@ -126,11 +167,29 @@ export default function App() {
         // Non-owner cashiers may not list all invites; team view handles gracefully
       });
 
+    if (role === 'admin') {
+      setBackupsLoading(true);
+      fetchStoreBackups(store.id, store.ownerId)
+        .then((list) => {
+          setBackups(list);
+        })
+        .catch(() => {
+          // Handled silently if user is not admin
+        })
+        .finally(() => {
+          setBackupsLoading(false);
+        });
+    } else {
+      setBackups([]);
+    }
+
     return () => {
       unsubCatalog();
       unsubOrders();
+      unsubStock();
+      unsubRecipes();
     };
-  }, [authReady, user, store]);
+  }, [authReady, user, store, role]);
 
   const handleSignIn = async () => {
     setAuthLoading(true);
@@ -253,13 +312,47 @@ export default function App() {
 
     setIsSubmitting(true);
     try {
+      const nowMs = Date.now();
+      const saleDeltas = computeOrderIngredientDeltas(
+        newOrder.items,
+        recipes,
+        ingredients,
+        'deduct'
+      );
+      let nextIngredients = ingredients;
+      let nextMovements = stockMovements;
+
+      if (saleDeltas.length > 0) {
+        nextIngredients = applyIngredientDeltas(ingredients, saleDeltas, nowMs);
+        const totalUnitsSold = newOrder.items.reduce((sum, i) => sum + i.qty, 0);
+        const movement: StockMovement = {
+          id: `mov_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+          type: 'sale',
+          reference: newOrder.receiptNumber,
+          summary: `${totalUnitsSold} ${totalUnitsSold === 1 ? 'item' : 'items'} sold · Deducted ${saleDeltas.length} ${saleDeltas.length === 1 ? 'ingredient' : 'ingredients'}`,
+          deltas: saleDeltas,
+          actorName: cashierName,
+          createdAtMs: nowMs,
+        };
+        nextMovements = [movement, ...stockMovements].slice(0, 40);
+      }
+
       if (user && store) {
         await createPersistedOrder(newOrder, orders, user.uid);
+        if (saleDeltas.length > 0) {
+          await saveStoreStock(store.id, nextIngredients, nextMovements, user.uid);
+        }
         setReceiptSavedOnline(true);
       } else {
         setOrders((prev) => [newOrder, ...prev]);
         setReceiptSavedOnline(false);
       }
+
+      if (saleDeltas.length > 0) {
+        setIngredients(nextIngredients);
+        setStockMovements(nextMovements);
+      }
+
       setActiveReceipt(newOrder);
       setMobileCartOpen(false);
       handleClearCart();
@@ -269,10 +362,49 @@ export default function App() {
   };
 
   const handleUpdateOrderStatus = async (orderId: string, status: OrderStatus) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    const shouldRestoreStock =
+      targetOrder && targetOrder.status === 'preparing' && status === 'cancelled';
+
+    let nextIngredients = ingredients;
+    let nextMovements = stockMovements;
+    if (shouldRestoreStock && targetOrder) {
+      const restoreDeltas = computeOrderIngredientDeltas(
+        targetOrder.items,
+        recipes,
+        ingredients,
+        'restore'
+      );
+      if (restoreDeltas.length > 0) {
+        const nowMs = Date.now();
+        nextIngredients = applyIngredientDeltas(ingredients, restoreDeltas, nowMs);
+        const actor =
+          user?.displayName || user?.email?.split('@')[0] || 'Store Cashier';
+        const movement: StockMovement = {
+          id: `mov_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+          type: 'cancel_restore',
+          reference: targetOrder.receiptNumber,
+          summary: `Cancelled order ${targetOrder.receiptNumber} · Restored ${restoreDeltas.length} ingredients`,
+          deltas: restoreDeltas,
+          actorName: actor,
+          createdAtMs: nowMs,
+        };
+        nextMovements = [movement, ...stockMovements].slice(0, 40);
+      }
+    }
+
     if (user && store) {
       await updatePersistedOrderStatus(store.id, orderId, status, orders, user.uid);
+      if (shouldRestoreStock && nextIngredients !== ingredients) {
+        await saveStoreStock(store.id, nextIngredients, nextMovements, user.uid);
+      }
     } else {
       setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)));
+    }
+
+    if (shouldRestoreStock && nextIngredients !== ingredients) {
+      setIngredients(nextIngredients);
+      setStockMovements(nextMovements);
     }
   };
 
@@ -281,6 +413,26 @@ export default function App() {
     setMenuItems(nextItems);
     if (store) {
       await saveStoreCatalog(store.id, nextItems, user.uid);
+    }
+  };
+
+  const handleSaveStock = async (
+    nextIngredients: Ingredient[],
+    nextMovements: StockMovement[]
+  ) => {
+    if (!user || role !== 'admin') return;
+    setIngredients(nextIngredients);
+    setStockMovements(nextMovements);
+    if (store) {
+      await saveStoreStock(store.id, nextIngredients, nextMovements, user.uid);
+    }
+  };
+
+  const handleSaveRecipes = async (nextRecipes: ProductRecipe[]) => {
+    if (!user || role !== 'admin') return;
+    setRecipes(nextRecipes);
+    if (store) {
+      await saveStoreRecipes(store.id, nextRecipes, user.uid);
     }
   };
 
@@ -315,6 +467,76 @@ export default function App() {
     await updateStoreDetails(store.id, name, branch);
     setStore((prev) => (prev ? { ...prev, name, branch } : prev));
   };
+
+  const handleCreateCloudBackup = async (label: string) => {
+    if (!user || !store || role !== 'admin') return;
+    const actorName = user.displayName || user.email?.split('@')[0] || 'Store Admin';
+    const payload: StoreBackupPayload = {
+      version: 1,
+      exportedAtMs: Date.now(),
+      storeName: store.name,
+      storeBranch: store.branch,
+      menuItems,
+      ingredients,
+      recipes,
+      stockMovements,
+    };
+    const record = await createStoreBackup(
+      store.id,
+      store.ownerId,
+      label,
+      payload,
+      user.uid,
+      actorName
+    );
+    setBackups((prev) => [record, ...prev.filter((b) => b.id !== record.id)]);
+  };
+
+  const handleDeleteCloudBackup = async (backupId: string) => {
+    if (!user || !store || role !== 'admin') return;
+    await deleteStoreBackup(store.id, backupId);
+    setBackups((prev) => prev.filter((b) => b.id !== backupId));
+  };
+
+  const handleRestoreBackup = async (payload: StoreBackupPayload) => {
+    if (user && role !== 'admin') return;
+
+    const cleanMenu = sanitizeMenuItems(payload.menuItems || []);
+    const cleanIngredients = sanitizeIngredients(payload.ingredients || []);
+    const cleanRecipes = sanitizeRecipes(payload.recipes || []);
+    const cleanMovements = sanitizeStockMovements(payload.stockMovements || []);
+    const cleanStoreName =
+      String(payload.storeName || 'Pepper Spot').trim().slice(0, 80) || 'Pepper Spot';
+    const cleanStoreBranch =
+      String(payload.storeBranch || 'Bagong Silangan').trim().slice(0, 80) || 'Bagong Silangan';
+
+    if (user && store) {
+      await Promise.all([
+        updateStoreDetails(store.id, cleanStoreName, cleanStoreBranch),
+        saveStoreCatalog(store.id, cleanMenu, user.uid),
+        saveStoreStock(store.id, cleanIngredients, cleanMovements, user.uid),
+        saveStoreRecipes(store.id, cleanRecipes, user.uid),
+      ]);
+      setStore((prev) =>
+        prev ? { ...prev, name: cleanStoreName, branch: cleanStoreBranch } : prev
+      );
+    }
+
+    setMenuItems(cleanMenu);
+    setIngredients(cleanIngredients);
+    setRecipes(cleanRecipes);
+    setStockMovements(cleanMovements);
+  };
+
+  const sellablePortionsByItem = useMemo(() => {
+    const recipeMap = new Map(recipes.map((r) => [r.itemId, r]));
+    const result: Record<string, number | null> = {};
+    for (const item of menuItems) {
+      const { maxPortions } = computeSellablePortions(recipeMap.get(item.id), ingredients);
+      result[item.id] = maxPortions;
+    }
+    return result;
+  }, [menuItems, recipes, ingredients]);
 
   const cartItemCount = cart.reduce((sum, c) => sum + c.qty, 0);
   const cartTotal = Math.max(
@@ -361,6 +583,12 @@ export default function App() {
                 items={menuItems}
                 onAddItem={handleAddItem}
                 storeBranch={storeBranch}
+                sellablePortionsByItem={sellablePortionsByItem}
+                isAdmin={Boolean(user && role === 'admin')}
+                onQuickAddProduct={() => {
+                  setAddProductSignal((prev) => prev + 1);
+                  setActiveTab('menu');
+                }}
               />
             </div>
 
@@ -407,13 +635,36 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'stock' && (
+          <StockView
+            ingredients={ingredients}
+            recipes={recipes}
+            movements={stockMovements}
+            menuItems={menuItems}
+            orders={orders}
+            isAdmin={Boolean(user && role === 'admin')}
+            isSignedIn={Boolean(user)}
+            actorName={
+              user?.displayName || user?.email?.split('@')[0] || 'Store Admin'
+            }
+            onSignIn={handleSignIn}
+            onSaveStock={handleSaveStock}
+            onSaveRecipes={handleSaveRecipes}
+          />
+        )}
+
         {activeTab === 'menu' && (
           <MenuManagerView
             items={menuItems}
+            ingredients={ingredients}
+            recipes={recipes}
             isAdmin={Boolean(user && role === 'admin')}
             isSignedIn={Boolean(user)}
             onSignIn={handleSignIn}
             onSaveCatalog={handleSaveCatalog}
+            onSaveRecipes={handleSaveRecipes}
+            openAddSignal={addProductSignal}
+            onOpenBackup={() => setActiveTab('team')}
           />
         )}
 
@@ -426,10 +677,19 @@ export default function App() {
             currentUid={user?.uid || null}
             members={members}
             invites={invites}
+            menuItems={menuItems}
+            ingredients={ingredients}
+            recipes={recipes}
+            stockMovements={stockMovements}
+            backups={backups}
+            backupsLoading={backupsLoading}
             onInviteEmail={handleInviteEmail}
             onRemoveInvite={handleRemoveInvite}
             onRemoveMember={handleRemoveMember}
             onUpdateStore={handleUpdateStore}
+            onCreateCloudBackup={handleCreateCloudBackup}
+            onDeleteCloudBackup={handleDeleteCloudBackup}
+            onRestoreBackup={handleRestoreBackup}
           />
         )}
       </main>

@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronRight,
+  HardDriveDownload,
   Image as ImageIcon,
   Lock,
   Pencil,
@@ -15,17 +16,29 @@ import {
 } from 'lucide-react';
 import { DEFAULT_MENU_ITEMS } from '../data/defaultMenu';
 import { compressMenuImageFile } from '../lib/imageUtils';
-import type { MenuCategory, MenuItem } from '../types/pos';
+import type {
+  Ingredient,
+  MenuCategory,
+  MenuItem,
+  PresetMenuCategory,
+  ProductRecipe,
+  RecipeIngredient,
+} from '../types/pos';
 
 interface MenuManagerViewProps {
   items: MenuItem[];
+  ingredients: Ingredient[];
+  recipes: ProductRecipe[];
   isAdmin: boolean;
   isSignedIn: boolean;
   onSignIn: () => void;
   onSaveCatalog: (nextItems: MenuItem[]) => Promise<void>;
+  onSaveRecipes: (nextRecipes: ProductRecipe[]) => Promise<void>;
+  openAddSignal?: number;
+  onOpenBackup?: () => void;
 }
 
-const CATEGORIES: MenuCategory[] = [
+const PRESET_CATEGORIES: PresetMenuCategory[] = [
   'Combos & Meals',
   'Spag & Burgers',
   'Rice & Turk Rice',
@@ -165,12 +178,174 @@ function PictureSelector({ value, onChange }: PictureSelectorProps) {
   );
 }
 
+interface RecipeLinkPickerProps {
+  ingredients: Ingredient[];
+  selectedMap: Record<string, number>;
+  onChange: (next: Record<string, number>) => void;
+}
+
+function RecipeLinkPicker({ ingredients, selectedMap, onChange }: RecipeLinkPickerProps) {
+  const [expanded, setExpanded] = useState(Object.keys(selectedMap).length > 0);
+  const [search, setSearch] = useState('');
+
+  const selectedCount = Object.values(selectedMap).filter((q) => q > 0).length;
+
+  const filteredIngredients = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return [...ingredients]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .filter(
+        (ing) =>
+          !q || ing.name.toLowerCase().includes(q) || ing.category.toLowerCase().includes(q)
+      );
+  }, [ingredients, search]);
+
+  const toggleIngredient = (ingId: string, checked: boolean) => {
+    const next = { ...selectedMap };
+    if (checked) {
+      next[ingId] = next[ingId] && next[ingId] > 0 ? next[ingId] : 1;
+    } else {
+      delete next[ingId];
+    }
+    onChange(next);
+  };
+
+  const updateQty = (ingId: string, raw: string) => {
+    const parsed = Math.max(0.1, Number.parseFloat(raw) || 0.1);
+    onChange({
+      ...selectedMap,
+      [ingId]: Number(parsed.toFixed(2)),
+    });
+  };
+
+  return (
+    <div className="border border-slate-200 rounded-xl bg-slate-50/70 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+        className="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-slate-100/70 transition-colors cursor-pointer"
+      >
+        <div className="flex items-center gap-2">
+          {expanded ? (
+            <ChevronDown className="w-4 h-4 text-slate-500" />
+          ) : (
+            <ChevronRight className="w-4 h-4 text-slate-500" />
+          )}
+          <span className="text-xs font-bold text-slate-800">
+            Ingredients Deducted Per 1 Sold (Optional)
+          </span>
+          <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+            · {selectedCount} linked
+          </span>
+        </div>
+        <span className="text-[11px] font-semibold text-slate-600">
+          {expanded ? 'Hide' : 'Select Ingredients'}
+        </span>
+      </button>
+
+      {expanded && (
+        <div className="p-3 border-t border-slate-200 bg-white space-y-2.5">
+          {ingredients.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              No stock ingredients added yet. You can add ingredients in the Stock tab anytime.
+            </p>
+          ) : (
+            <>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filter ingredients to link..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#C81E1E]"
+                />
+              </div>
+
+              <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                {filteredIngredients.map((ing) => {
+                  const qty = selectedMap[ing.id];
+                  const isLinked = typeof qty === 'number' && qty > 0;
+                  return (
+                    <div
+                      key={ing.id}
+                      className={`px-3 py-2 flex items-center justify-between gap-2 text-xs ${
+                        isLinked ? 'bg-red-50/40' : ''
+                      }`}
+                    >
+                      <label className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isLinked}
+                          onChange={(e) => toggleIngredient(ing.id, e.target.checked)}
+                          className="rounded border-slate-300 text-[#C81E1E] focus:ring-[#C81E1E] cursor-pointer"
+                        />
+                        <span className="font-semibold text-slate-800 truncate">{ing.name}</span>
+                        <span className="text-[11px] text-slate-400 shrink-0">
+                          ({ing.currentStock} {ing.unit} left)
+                        </span>
+                      </label>
+
+                      {isLinked && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <input
+                            type="number"
+                            min="0.1"
+                            step="0.5"
+                            value={qty}
+                            onChange={(e) => updateQty(ing.id, e.target.value)}
+                            aria-label={`Qty of ${ing.name} per 1 sold`}
+                            className="w-16 px-2 py-1 text-right font-mono font-bold tabular-nums border border-slate-300 rounded bg-white focus:outline-none focus:ring-2 focus:ring-[#C81E1E]"
+                          />
+                          <span className="text-[11px] text-slate-500 w-10 truncate">
+                            {ing.unit}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function buildRecipeMapForItem(recipes: ProductRecipe[], itemId: string): Record<string, number> {
+  const found = recipes.find((r) => r.itemId === itemId);
+  if (!found) return {};
+  const map: Record<string, number> = {};
+  for (const ri of found.ingredients) {
+    if (ri.ingredientId && ri.qty > 0) {
+      map[ri.ingredientId] = ri.qty;
+    }
+  }
+  return map;
+}
+
+function mapToRecipeIngredients(map: Record<string, number>): RecipeIngredient[] {
+  return Object.entries(map)
+    .filter(([ingredientId, qty]) => Boolean(ingredientId) && Number(qty) > 0)
+    .map(([ingredientId, qty]) => ({
+      ingredientId,
+      qty: Number(Number(qty).toFixed(2)),
+    }));
+}
+
 export function MenuManagerView({
   items,
+  ingredients,
+  recipes,
   isAdmin,
   isSignedIn,
   onSignIn,
   onSaveCatalog,
+  onSaveRecipes,
+  openAddSignal,
+  onOpenBackup,
 }: MenuManagerViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | MenuCategory>('All');
@@ -184,7 +359,9 @@ export function MenuManagerView({
   const [description, setDescription] = useState('');
   const [badge, setBadge] = useState('');
   const [image, setImage] = useState(AVAILABLE_IMAGES[0]);
+  const [addAvailable, setAddAvailable] = useState(true);
   const [hasDrinkChoice, setHasDrinkChoice] = useState(false);
+  const [addRecipeMap, setAddRecipeMap] = useState<Record<string, number>>({});
 
   // Edit Item Modal State
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
@@ -196,11 +373,29 @@ export function MenuManagerView({
   const [editImage, setEditImage] = useState('');
   const [editAvailable, setEditAvailable] = useState(true);
   const [editDrinkChoice, setEditDrinkChoice] = useState(false);
+  const [editRecipeMap, setEditRecipeMap] = useState<Record<string, number>>({});
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showUnavailableSection, setShowUnavailableSection] = useState(false);
+
+  useEffect(() => {
+    if (openAddSignal && openAddSignal > 0 && isAdmin) {
+      setShowAddForm(true);
+    }
+  }, [openAddSignal, isAdmin]);
+
+  const availableCategories = useMemo(() => {
+    const merged: MenuCategory[] = [...PRESET_CATEGORIES];
+    for (const item of items) {
+      const cat = String(item.category || '').trim();
+      if (cat && !merged.includes(cat)) {
+        merged.push(cat);
+      }
+    }
+    return merged;
+  }, [items]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -237,6 +432,7 @@ export function MenuManagerView({
     setEditImage(item.image);
     setEditAvailable(item.available);
     setEditDrinkChoice(Boolean(item.hasDrinkChoice));
+    setEditRecipeMap(buildRecipeMapForItem(recipes, item.id));
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -244,6 +440,9 @@ export function MenuManagerView({
     if (!isAdmin || !editingItem) return;
     const cleanName = editName.trim();
     if (!cleanName) return;
+
+    const cleanCategory =
+      String(editCategory || 'Combos & Meals').trim().slice(0, 60) || 'Combos & Meals';
 
     setSaving(true);
     setSaveError(null);
@@ -254,7 +453,7 @@ export function MenuManagerView({
           ? {
               ...item,
               name: cleanName.slice(0, 100),
-              category: editCategory,
+              category: cleanCategory,
               price: parsedPrice,
               description: editDescription.trim().slice(0, 240),
               badge: editBadge.trim() ? editBadge.trim().slice(0, 40) : undefined,
@@ -265,6 +464,25 @@ export function MenuManagerView({
           : item
       );
       await onSaveCatalog(next);
+
+      const cleanRecipeRows = mapToRecipeIngredients(editRecipeMap);
+      const existingRecipe = recipes.find((r) => r.itemId === editingItem.id);
+      const hadRows = existingRecipe ? existingRecipe.ingredients.length > 0 : false;
+      if (cleanRecipeRows.length > 0 || hadRows) {
+        const nowMs = Date.now();
+        const nextRecipes = existingRecipe
+          ? recipes.map((r) =>
+              r.itemId === editingItem.id
+                ? { itemId: editingItem.id, ingredients: cleanRecipeRows, updatedAtMs: nowMs }
+                : r
+            )
+          : [
+              ...recipes,
+              { itemId: editingItem.id, ingredients: cleanRecipeRows, updatedAtMs: nowMs },
+            ];
+        await onSaveRecipes(nextRecipes);
+      }
+
       setEditingItem(null);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save menu changes.');
@@ -305,6 +523,9 @@ export function MenuManagerView({
     try {
       const next = items.filter((item) => item.id !== id);
       await onSaveCatalog(next);
+      if (recipes.some((r) => r.itemId === id)) {
+        await onSaveRecipes(recipes.filter((r) => r.itemId !== id));
+      }
       setSelectedIds((prev) => prev.filter((sid) => sid !== id));
       setConfirmDeleteId(null);
     } catch (err) {
@@ -322,6 +543,9 @@ export function MenuManagerView({
       const idSet = new Set(selectedIds);
       const next = items.filter((item) => !idSet.has(item.id));
       await onSaveCatalog(next);
+      if (recipes.some((r) => idSet.has(r.itemId))) {
+        await onSaveRecipes(recipes.filter((r) => !idSet.has(r.itemId)));
+      }
       setSelectedIds([]);
       setConfirmBatchDelete(false);
     } catch (err) {
@@ -344,30 +568,51 @@ export function MenuManagerView({
     const numPrice = Math.max(0, Number.parseFloat(price) || 0);
     if (!cleanName) return;
 
+    const cleanCategory =
+      String(category || 'Combos & Meals').trim().slice(0, 60) || 'Combos & Meals';
+    const newId = `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const maxSort = items.reduce(
+      (max, item, idx) =>
+        Math.max(max, Number.isFinite(item.sortOrder) ? item.sortOrder : (idx + 1) * 10),
+      0
+    );
+
     setSaving(true);
     setSaveError(null);
     try {
       const newItem: MenuItem = {
-        id: `custom-${Date.now()}`,
+        id: newId,
         name: cleanName.slice(0, 100),
-        category,
+        category: cleanCategory,
         price: numPrice,
-        description: description.trim().slice(0, 240) || 'Custom store item',
+        description: description.trim().slice(0, 240) || 'Store menu product',
         badge: badge.trim() ? badge.trim().slice(0, 40) : undefined,
         image: image.trim() || AVAILABLE_IMAGES[0],
         hasDrinkChoice,
-        available: true,
-        sortOrder: items.length * 10 + 10,
+        available: addAvailable,
+        sortOrder: maxSort + 10,
       };
       await onSaveCatalog([...items, newItem]);
+
+      const recipeIngredients = mapToRecipeIngredients(addRecipeMap);
+      if (recipeIngredients.length > 0) {
+        const nextRecipes: ProductRecipe[] = [
+          ...recipes,
+          { itemId: newId, ingredients: recipeIngredients, updatedAtMs: Date.now() },
+        ];
+        await onSaveRecipes(nextRecipes);
+      }
+
       setName('');
       setPrice('');
       setDescription('');
       setBadge('');
+      setAddAvailable(true);
       setHasDrinkChoice(false);
+      setAddRecipeMap({});
       setShowAddForm(false);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Failed to add menu item.');
+      setSaveError(err instanceof Error ? err.message : 'Failed to add product.');
     } finally {
       setSaving(false);
     }
@@ -393,7 +638,7 @@ export function MenuManagerView({
         <thead>
           <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
             {isAdmin && <th className="py-3 pl-4 pr-2 w-8"></th>}
-            <th className="py-3 px-4">Item & Picture</th>
+            <th className="py-3 px-4">Product & Picture</th>
             <th className="py-3 px-4">Category</th>
             <th className="py-3 px-4 text-right">Price (₱)</th>
             <th className="py-3 px-4 text-right">Availability</th>
@@ -548,20 +793,37 @@ export function MenuManagerView({
 
   return (
     <div className="space-y-5">
+      <datalist id="menu-category-suggestions">
+        {availableCategories.map((cat) => (
+          <option key={cat} value={cat} />
+        ))}
+      </datalist>
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-            Menu & Price Manager
+            Menu &amp; Product Manager
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
             {isAdmin
-              ? 'Admin access active · Edit item details, change food pictures, or delete items'
-              : 'Read-only view · Only the store Admin can edit or delete menu items'}
+              ? 'Admin access active · Add new products, edit details, change photos, or link ingredients'
+              : 'Read-only view · Only the store Admin can add, edit, or delete menu products'}
           </p>
         </div>
 
         {isAdmin && (
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenBackup && (
+              <button
+                type="button"
+                onClick={onOpenBackup}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <HardDriveDownload className="w-3.5 h-3.5 text-[#C81E1E]" />
+                <span>Backup Setup</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleResetDefaults}
@@ -578,7 +840,7 @@ export function MenuManagerView({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#C81E1E] hover:bg-[#B91C1C] rounded-lg transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Menu Item</span>
+              <span>Add New Product</span>
             </button>
           </div>
         )}
@@ -603,8 +865,8 @@ export function MenuManagerView({
             <Lock className="w-4 h-4 text-[#C81E1E] shrink-0" />
             <span>
               {isSignedIn
-                ? 'Signed in as Cashier. Only the store Admin can change details, pictures, prices, or delete food items.'
-                : 'Sign in with your Admin Google account to edit details, change pictures, or delete items.'}
+                ? 'Signed in as Cashier. Only the store Admin can add products, change pictures, prices, or delete food items.'
+                : 'Sign in with your Admin Google account to add products, edit details, or delete items.'}
             </span>
           </div>
           {!isSignedIn && (
@@ -622,7 +884,7 @@ export function MenuManagerView({
       {/* Search, Category Filter & Batch Delete Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl overflow-x-auto">
-          {(['All', ...CATEGORIES] as const).map((cat) => {
+          {(['All', ...availableCategories] as const).map((cat) => {
             const active = categoryFilter === cat;
             return (
               <button
@@ -646,7 +908,7 @@ export function MenuManagerView({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search menu item to edit..."
+              placeholder="Search menu product to edit..."
               className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#C81E1E]"
             />
             {searchQuery && (
@@ -694,19 +956,24 @@ export function MenuManagerView({
         </div>
       </div>
 
-      {/* Add Menu Item Form */}
+      {/* Add New Product Form */}
       {isAdmin && showAddForm && (
         <form
           onSubmit={handleAddItem}
-          className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+          className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900">New Menu Item</h2>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Add New Product</h2>
+              <p className="text-[11px] text-slate-500">
+                Create a new menu product with custom category, photo, and optional stock ingredients
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
               className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-              aria-label="Close new item form"
+              aria-label="Close new product form"
             >
               <X className="w-4 h-4" />
             </button>
@@ -714,10 +981,13 @@ export function MenuManagerView({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Item Name</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Product Name
+              </label>
               <input
                 type="text"
                 required
+                maxLength={100}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g., Spicy Chicken Wrap"
@@ -726,18 +996,19 @@ export function MenuManagerView({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
-              <select
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Category (Pick or Type Custom)
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={60}
+                list="menu-category-suggestions"
                 value={category}
-                onChange={(e) => setCategory(e.target.value as MenuCategory)}
+                onChange={(e) => setCategory(e.target.value)}
+                placeholder="Select or type category..."
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#C81E1E]"
-              >
-                {CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div>
@@ -750,7 +1021,7 @@ export function MenuManagerView({
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
                 placeholder="99"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C81E1E]"
+                className="w-full px-3 py-2 text-sm font-mono font-bold border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C81E1E]"
               />
             </div>
           </div>
@@ -762,6 +1033,7 @@ export function MenuManagerView({
               </label>
               <input
                 type="text"
+                maxLength={240}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Included sides or flavor details"
@@ -777,7 +1049,7 @@ export function MenuManagerView({
                 type="text"
                 value={badge}
                 onChange={(e) => setBadge(e.target.value)}
-                placeholder="e.g., Best Seller"
+                placeholder="e.g., Best Seller, New"
                 maxLength={40}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C81E1E]"
               />
@@ -786,21 +1058,39 @@ export function MenuManagerView({
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Item Picture
+              Product Picture
             </label>
             <PictureSelector value={image} onChange={setImage} />
           </div>
 
+          <RecipeLinkPicker
+            ingredients={ingredients}
+            selectedMap={addRecipeMap}
+            onChange={setAddRecipeMap}
+          />
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={hasDrinkChoice}
-                onChange={(e) => setHasDrinkChoice(e.target.checked)}
-                className="rounded border-slate-300 text-[#C81E1E] focus:ring-[#C81E1E]"
-              />
-              <span>Prompt cashier to choose drink (Iced Tea / Chocolate / Taro / Latte)</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={addAvailable}
+                  onChange={(e) => setAddAvailable(e.target.checked)}
+                  className="rounded border-slate-300 text-[#C81E1E] focus:ring-[#C81E1E]"
+                />
+                <span>Available for sale right away</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hasDrinkChoice}
+                  onChange={(e) => setHasDrinkChoice(e.target.checked)}
+                  className="rounded border-slate-300 text-[#C81E1E] focus:ring-[#C81E1E]"
+                />
+                <span>Prompt cashier for combo drink choice</span>
+              </label>
+            </div>
 
             <div className="flex items-center gap-2">
               <button
@@ -815,7 +1105,7 @@ export function MenuManagerView({
                 disabled={saving}
                 className="px-4 py-2 text-xs font-bold text-white bg-[#C81E1E] hover:bg-[#B91C1C] rounded-lg cursor-pointer"
               >
-                {saving ? 'Saving...' : 'Save Item'}
+                {saving ? 'Saving...' : 'Save New Product'}
               </button>
             </div>
           </div>
@@ -826,7 +1116,7 @@ export function MenuManagerView({
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-sm font-bold text-slate-900">
-            Available Menu Items ({availableItems.length})
+            Available Menu Products ({availableItems.length})
           </h2>
           {isAdmin && selectedIds.length > 0 && (
             <button
@@ -840,8 +1130,8 @@ export function MenuManagerView({
         </div>
         {availableItems.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">
-            No active items match. Expand Not Available Food below, clear filters, or add a new
-            item.
+            No active products match. Expand Not Available Food below, clear filters, or add a new
+            product.
           </div>
         ) : (
           renderMenuRows(availableItems)
@@ -895,7 +1185,7 @@ export function MenuManagerView({
               <div>
                 <h3 className="text-base font-bold text-slate-900">Edit Menu Details</h3>
                 <p className="text-xs text-slate-500">
-                  Update item name, price, description, availability, or picture
+                  Update item name, category, price, ingredients, availability, or picture
                 </p>
               </div>
               <button
@@ -912,7 +1202,7 @@ export function MenuManagerView({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Item Name
+                    Product Name
                   </label>
                   <input
                     type="text"
@@ -943,19 +1233,18 @@ export function MenuManagerView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Category
+                    Category (Pick or Type Custom)
                   </label>
-                  <select
+                  <input
+                    type="text"
+                    required
+                    maxLength={60}
+                    list="menu-category-suggestions"
                     value={editCategory}
-                    onChange={(e) => setEditCategory(e.target.value as MenuCategory)}
+                    onChange={(e) => setEditCategory(e.target.value)}
+                    placeholder="Select or type category..."
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#C81E1E]"
-                  >
-                    {CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 <div>
@@ -988,10 +1277,16 @@ export function MenuManagerView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Item Picture
+                  Product Picture
                 </label>
                 <PictureSelector value={editImage} onChange={setEditImage} />
               </div>
+
+              <RecipeLinkPicker
+                ingredients={ingredients}
+                selectedMap={editRecipeMap}
+                onChange={setEditRecipeMap}
+              />
 
               <div className="flex flex-wrap items-center gap-5 pt-1">
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">

@@ -134,6 +134,64 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StoreStock": {
+      "title": "StoreStock",
+      "description": "Live remaining ingredient stock levels and recent sales deduction log.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ingredients": { "type": "array", "description": "Ingredient stock entries (max 150)" },
+        "recentMovements": { "type": "array", "description": "Recent sales deductions and restocks (max 40)" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "ingredients", "recentMovements", "updatedBy", "updatedAt"]
+    },
+    "StoreRecipes": {
+      "title": "StoreRecipes",
+      "description": "Admin-managed mappings from sales products to ingredient quantities deducted per unit sold.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipes": { "type": "array", "description": "Product recipe mappings (max 150)" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "recipes", "updatedBy", "updatedAt"]
+    },
+    "StoreBackup": {
+      "title": "StoreBackup",
+      "description": "Admin-saved snapshot backup of store info, menu items, ingredients, and product recipes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAtMs": { "type": "number" },
+        "menuCount": { "type": "number" },
+        "ingredientCount": { "type": "number" },
+        "recipeCount": { "type": "number" },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "storeId",
+        "storeOwnerId",
+        "label",
+        "createdBy",
+        "createdByName",
+        "createdAtMs",
+        "menuCount",
+        "ingredientCount",
+        "recipeCount",
+        "payload",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -164,6 +222,18 @@
     "/stores/{storeId}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
       "description": "Individual persisted POS orders and receipt records."
+    },
+    "/stores/{storeId}/inventory/stock": {
+      "schema": { "$ref": "#/entities/StoreStock" },
+      "description": "Ingredient stock quantities and sales-based deduction movements."
+    },
+    "/stores/{storeId}/inventory/recipes": {
+      "schema": { "$ref": "#/entities/StoreRecipes" },
+      "description": "Admin-managed product-to-ingredient recipe mappings."
+    },
+    "/stores/{storeId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/StoreBackup" },
+      "description": "Admin-saved cloud backup snapshots of the store setup."
     }
   }
 }

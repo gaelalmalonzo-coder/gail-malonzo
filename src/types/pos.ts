@@ -1,9 +1,11 @@
-export type MenuCategory =
+export type PresetMenuCategory =
   | 'Combos & Meals'
   | 'Spag & Burgers'
   | 'Rice & Turk Rice'
   | 'Toast B1G1'
   | 'Milky & Drinks';
+
+export type MenuCategory = PresetMenuCategory | (string & {});
 
 export type OrderType = 'dine-in' | 'takeout' | 'delivery';
 export type PaymentMethod = 'cash' | 'gcash' | 'maya' | 'bank' | 'cod';
@@ -89,3 +91,84 @@ export interface StoreInvite {
   role: 'cashier';
   active: boolean;
 }
+
+export type PresetIngredientCategory =
+  | 'Proteins & Meats'
+  | 'Breads & Wraps'
+  | 'Rice & Pasta'
+  | 'Sides & Sauces'
+  | 'Toast Fillings'
+  | 'Drinks & Cups';
+
+export type IngredientCategory = PresetIngredientCategory | (string & {});
+
+export interface Ingredient {
+  id: string;
+  name: string;
+  category: IngredientCategory;
+  unit: string;
+  currentStock: number;
+  lowStockThreshold: number;
+  notes?: string;
+  sortOrder?: number;
+  lastRestockedAtMs?: number;
+  nextUpdateDate?: string;
+  updatedAtMs: number;
+}
+
+export interface RecipeIngredient {
+  ingredientId: string;
+  qty: number;
+}
+
+export interface ProductRecipe {
+  itemId: string;
+  ingredients: RecipeIngredient[];
+  updatedAtMs?: number;
+}
+
+export interface StockMovementDelta {
+  ingredientId: string;
+  ingredientName: string;
+  delta: number;
+  unit: string;
+}
+
+export type StockMovementType = 'sale' | 'restock' | 'cancel_restore' | 'adjustment';
+
+export interface StockMovement {
+  id: string;
+  type: StockMovementType;
+  reference: string;
+  summary: string;
+  deltas: StockMovementDelta[];
+  actorName: string;
+  createdAtMs: number;
+}
+
+export interface StoreBackupPayload {
+  version: number;
+  exportedAtMs: number;
+  storeName: string;
+  storeBranch: string;
+  menuItems: MenuItem[];
+  ingredients: Ingredient[];
+  recipes: ProductRecipe[];
+  stockMovements: StockMovement[];
+}
+
+export interface StoreBackupRecord {
+  id: string;
+  storeId: string;
+  storeOwnerId: string;
+  label: string;
+  createdBy: string;
+  createdByName: string;
+  createdAtMs: number;
+  menuCount: number;
+  ingredientCount: number;
+  recipeCount: number;
+  payload: StoreBackupPayload;
+}
+
+

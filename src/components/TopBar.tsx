@@ -1,6 +1,6 @@
 import { LogIn, LogOut } from 'lucide-react';
 
-export type NavTab = 'register' | 'orders' | 'menu' | 'team';
+export type NavTab = 'register' | 'orders' | 'stock' | 'menu' | 'team';
 
 interface TopBarProps {
   activeTab: NavTab;
@@ -22,6 +22,7 @@ export function TopBar({
   const navItems: { id: NavTab; label: string }[] = [
     { id: 'register', label: 'Register' },
     { id: 'orders', label: 'Orders' },
+    { id: 'stock', label: 'Stock' },
     { id: 'menu', label: 'Menu' },
     { id: 'team', label: 'Team' },
   ];

@@ -14,10 +14,16 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { DEFAULT_MENU_ITEMS } from '../data/defaultMenu';
+import { DEFAULT_INGREDIENTS, DEFAULT_RECIPES } from '../data/defaultInventory';
 import type {
+  Ingredient,
   MenuItem,
   OrderStatus,
   PosOrder,
+  ProductRecipe,
+  StockMovement,
+  StoreBackupPayload,
+  StoreBackupRecord,
   StoreInvite,
   StoreMember,
   StoreProfile,
@@ -71,6 +77,7 @@ export async function ensureUserStoreSession(user: User): Promise<{
 
     await ensureMemberDocs(PRIMARY_STORE_ID, ownerId, user.uid, displayName, userEmail, 'admin');
     await ensureCatalogInitialized(PRIMARY_STORE_ID, user.uid);
+    await ensureInventoryInitialized(PRIMARY_STORE_ID, user.uid);
 
     const freshSnap = await getDoc(storeRef);
     const data = freshSnap.data();
@@ -171,6 +178,7 @@ export async function ensureUserStoreSession(user: User): Promise<{
 
   await ensureMemberDocs(personalStoreId, user.uid, user.uid, displayName, userEmail, 'admin');
   await ensureCatalogInitialized(personalStoreId, user.uid);
+  await ensureInventoryInitialized(personalStoreId, user.uid);
 
   const finalPersonalSnap = await getDoc(personalStoreRef);
   const pData = finalPersonalSnap.data();
@@ -253,6 +261,39 @@ async function ensureCatalogInitialized(storeId: string, uid: string) {
   }
 }
 
+async function ensureInventoryInitialized(storeId: string, uid: string) {
+  const stockRef = doc(db, 'stores', storeId, 'inventory', 'stock');
+  try {
+    const snap = await getDoc(stockRef);
+    if (!snap.exists()) {
+      await setDoc(stockRef, {
+        storeId,
+        ingredients: DEFAULT_INGREDIENTS,
+        recentMovements: [],
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `stores/${storeId}/inventory/stock`);
+  }
+
+  const recipesRef = doc(db, 'stores', storeId, 'inventory', 'recipes');
+  try {
+    const snap = await getDoc(recipesRef);
+    if (!snap.exists()) {
+      await setDoc(recipesRef, {
+        storeId,
+        recipes: DEFAULT_RECIPES,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `stores/${storeId}/inventory/recipes`);
+  }
+}
+
 export function subscribeStoreCatalog(
   storeId: string,
   onData: (items: MenuItem[]) => void
@@ -274,16 +315,11 @@ export function subscribeStoreCatalog(
   );
 }
 
-export async function saveStoreCatalog(
-  storeId: string,
-  items: MenuItem[],
-  uid: string
-): Promise<void> {
-  const path = `stores/${storeId}/catalog/active`;
-  const cleanItems = items.slice(0, 100).map((item, idx) => ({
+export function sanitizeMenuItems(items: MenuItem[]): MenuItem[] {
+  return items.slice(0, 100).map((item, idx) => ({
     id: String(item.id).slice(0, 80),
     name: String(item.name).trim().slice(0, 100),
-    category: item.category,
+    category: String(item.category || 'Combos & Meals').trim().slice(0, 60) || 'Combos & Meals',
     price: Math.max(0, Number(item.price) || 0),
     description: String(item.description || '').trim().slice(0, 240),
     image: String(item.image || '/assets/menu/spaghetti.jpg'),
@@ -292,6 +328,15 @@ export async function saveStoreCatalog(
     ...(item.badge && item.badge.trim() ? { badge: item.badge.trim().slice(0, 40) } : {}),
     ...(item.hasDrinkChoice ? { hasDrinkChoice: true } : {}),
   }));
+}
+
+export async function saveStoreCatalog(
+  storeId: string,
+  items: MenuItem[],
+  uid: string
+): Promise<void> {
+  const path = `stores/${storeId}/catalog/active`;
+  const cleanItems = sanitizeMenuItems(items);
 
   try {
     await setDoc(doc(db, 'stores', storeId, 'catalog', 'active'), {
@@ -544,3 +589,238 @@ export async function updateStoreDetails(
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
+
+export function subscribeStoreStock(
+  storeId: string,
+  onData: (ingredients: Ingredient[], recentMovements: StockMovement[]) => void
+): Unsubscribe {
+  const path = `stores/${storeId}/inventory/stock`;
+  return onSnapshot(
+    doc(db, 'stores', storeId, 'inventory', 'stock'),
+    (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        const rawIngredients = Array.isArray(data.ingredients)
+          ? (data.ingredients as Ingredient[])
+          : DEFAULT_INGREDIENTS;
+        const rawMovements = Array.isArray(data.recentMovements)
+          ? (data.recentMovements as StockMovement[])
+          : [];
+        onData(rawIngredients, rawMovements);
+        return;
+      }
+      onData(DEFAULT_INGREDIENTS, []);
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, path)
+  );
+}
+
+export function sanitizeIngredients(ingredients: Ingredient[]): Ingredient[] {
+  return ingredients.slice(0, 150).map((ing, idx) => ({
+    id: String(ing.id).slice(0, 80),
+    name: String(ing.name).trim().slice(0, 100),
+    category: String(ing.category || 'General').trim().slice(0, 60) || 'General',
+    unit: String(ing.unit || 'pcs').trim().slice(0, 30) || 'pcs',
+    currentStock: Math.max(0, Number(ing.currentStock) || 0),
+    lowStockThreshold: Math.max(0, Number(ing.lowStockThreshold) || 0),
+    ...(ing.notes && ing.notes.trim() ? { notes: ing.notes.trim().slice(0, 120) } : {}),
+    ...(ing.nextUpdateDate && ing.nextUpdateDate.trim()
+      ? { nextUpdateDate: ing.nextUpdateDate.trim().slice(0, 20) }
+      : {}),
+    ...(Number.isFinite(ing.lastRestockedAtMs)
+      ? { lastRestockedAtMs: ing.lastRestockedAtMs }
+      : {}),
+    sortOrder: Number.isFinite(ing.sortOrder) ? ing.sortOrder : (idx + 1) * 10,
+    updatedAtMs: Number.isFinite(ing.updatedAtMs) ? ing.updatedAtMs : Date.now(),
+  }));
+}
+
+export function sanitizeStockMovements(recentMovements: StockMovement[]): StockMovement[] {
+  return recentMovements.slice(0, 40).map((m) => ({
+    id: String(m.id).slice(0, 80),
+    type: m.type,
+    reference: String(m.reference || '').slice(0, 60),
+    summary: String(m.summary || '').slice(0, 200),
+    actorName: String(m.actorName || 'Team Member').slice(0, 80),
+    createdAtMs: Number.isFinite(m.createdAtMs) ? m.createdAtMs : Date.now(),
+    deltas: Array.isArray(m.deltas)
+      ? m.deltas.slice(0, 50).map((d) => ({
+          ingredientId: String(d.ingredientId).slice(0, 80),
+          ingredientName: String(d.ingredientName).slice(0, 100),
+          delta: Number(d.delta) || 0,
+          unit: String(d.unit || 'pcs').slice(0, 30),
+        }))
+      : [],
+  }));
+}
+
+export async function saveStoreStock(
+  storeId: string,
+  ingredients: Ingredient[],
+  recentMovements: StockMovement[],
+  uid: string
+): Promise<void> {
+  const path = `stores/${storeId}/inventory/stock`;
+  const cleanIngredients = sanitizeIngredients(ingredients);
+  const cleanMovements = sanitizeStockMovements(recentMovements);
+
+  try {
+    await setDoc(doc(db, 'stores', storeId, 'inventory', 'stock'), {
+      storeId,
+      ingredients: cleanIngredients,
+      recentMovements: cleanMovements,
+      updatedBy: uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeStoreRecipes(
+  storeId: string,
+  onData: (recipes: ProductRecipe[]) => void
+): Unsubscribe {
+  const path = `stores/${storeId}/inventory/recipes`;
+  return onSnapshot(
+    doc(db, 'stores', storeId, 'inventory', 'recipes'),
+    (snap) => {
+      if (snap.exists()) {
+        const raw = snap.data().recipes;
+        if (Array.isArray(raw)) {
+          onData(raw as ProductRecipe[]);
+          return;
+        }
+      }
+      onData(DEFAULT_RECIPES);
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, path)
+  );
+}
+
+export function sanitizeRecipes(recipes: ProductRecipe[]): ProductRecipe[] {
+  return recipes.slice(0, 150).map((r) => ({
+    itemId: String(r.itemId).slice(0, 80),
+    ingredients: Array.isArray(r.ingredients)
+      ? r.ingredients
+          .filter((ri) => ri.ingredientId && Number(ri.qty) > 0)
+          .slice(0, 30)
+          .map((ri) => ({
+            ingredientId: String(ri.ingredientId).slice(0, 80),
+            qty: Number(ri.qty),
+          }))
+      : [],
+    ...(Number.isFinite(r.updatedAtMs) ? { updatedAtMs: r.updatedAtMs } : {}),
+  }));
+}
+
+export async function saveStoreRecipes(
+  storeId: string,
+  recipes: ProductRecipe[],
+  uid: string
+): Promise<void> {
+  const path = `stores/${storeId}/inventory/recipes`;
+  const cleanRecipes = sanitizeRecipes(recipes);
+
+  try {
+    await setDoc(doc(db, 'stores', storeId, 'inventory', 'recipes'), {
+      storeId,
+      recipes: cleanRecipes,
+      updatedBy: uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchStoreBackups(
+  storeId: string,
+  storeOwnerId: string
+): Promise<StoreBackupRecord[]> {
+  const path = `stores/${storeId}/backups`;
+  try {
+    const q = query(
+      collection(db, 'stores', storeId, 'backups'),
+      where('storeOwnerId', '==', storeOwnerId)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as StoreBackupRecord)
+      .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createStoreBackup(
+  storeId: string,
+  storeOwnerId: string,
+  label: string,
+  payload: StoreBackupPayload,
+  uid: string,
+  actorName: string
+): Promise<StoreBackupRecord> {
+  const nowMs = Date.now();
+  const backupId = `bkp_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `stores/${storeId}/backups/${backupId}`;
+
+  const cleanPayload: StoreBackupPayload = {
+    version: Number(payload.version) || 1,
+    exportedAtMs: Number.isFinite(payload.exportedAtMs) ? payload.exportedAtMs : nowMs,
+    storeName: String(payload.storeName || 'Pepper Spot').trim().slice(0, 80) || 'Pepper Spot',
+    storeBranch:
+      String(payload.storeBranch || 'Bagong Silangan').trim().slice(0, 80) || 'Bagong Silangan',
+    menuItems: sanitizeMenuItems(payload.menuItems || []),
+    ingredients: sanitizeIngredients(payload.ingredients || []),
+    recipes: sanitizeRecipes(payload.recipes || []),
+    stockMovements: sanitizeStockMovements(payload.stockMovements || []),
+  };
+
+  const byteSize = new Blob([JSON.stringify(cleanPayload)]).size;
+  if (byteSize > 850_000) {
+    throw new Error(
+      'Cloud backup exceeds the 1 MB online snapshot limit (likely due to uploaded food photos). Please use "Download Setup Backup (.json)" for a full offline backup file.'
+    );
+  }
+
+  const cleanLabel =
+    String(label || '').trim().slice(0, 100) ||
+    `Store Backup · ${new Date(nowMs).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}`;
+  const cleanActor = String(actorName || 'Store Admin').trim().slice(0, 80) || 'Store Admin';
+
+  const record: StoreBackupRecord = {
+    id: backupId,
+    storeId,
+    storeOwnerId,
+    label: cleanLabel,
+    createdBy: uid,
+    createdByName: cleanActor,
+    createdAtMs: nowMs,
+    menuCount: Math.trunc(cleanPayload.menuItems.length),
+    ingredientCount: Math.trunc(cleanPayload.ingredients.length),
+    recipeCount: Math.trunc(cleanPayload.recipes.length),
+    payload: cleanPayload,
+  };
+
+  try {
+    await setDoc(doc(db, 'stores', storeId, 'backups', backupId), {
+      ...record,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+
+  return record;
+}
+
+export async function deleteStoreBackup(storeId: string, backupId: string): Promise<void> {
+  const path = `stores/${storeId}/backups/${backupId}`;
+  try {
+    await deleteDoc(doc(db, 'stores', storeId, 'backups', backupId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
